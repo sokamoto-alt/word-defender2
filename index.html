@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Word Defender - 英単語シューティング</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            /* スワイプ時のスクロールを無効化 */
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        /* ネオンエフェクト用のカスタムクラス */
+        .neon-text {
+            text-shadow: 0 0 10px rgba(59, 130, 246, 0.8), 0 0 20px rgba(59, 130, 246, 0.5);
+        }
+        .neon-border {
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.5);
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white h-screen w-full relative">
+
+    <!-- UI レイヤー (ゲーム中) -->
+    <div id="ui-layer" class="absolute inset-0 pointer-events-none z-10 flex flex-col p-4 opacity-0 transition-opacity duration-300">
+        <!-- ヘッダー (ライフとスコア) -->
+        <div class="flex justify-between items-center w-full max-w-md mx-auto mb-4">
+            <div class="bg-slate-800/80 px-4 py-2 rounded-full border border-slate-600 flex items-center gap-2">
+                <span class="text-xl">❤️</span>
+                <span id="life-display" class="text-xl font-bold text-red-400">3</span>
+            </div>
+            <div class="flex gap-2">
+                <div class="bg-slate-800/80 px-4 py-2 rounded-full border border-slate-600">
+                    <span class="text-sm text-slate-400">LV</span>
+                    <span id="level-display" class="text-xl font-bold text-yellow-400 ml-1">1</span>
+                </div>
+                <div class="bg-slate-800/80 px-4 py-2 rounded-full border border-slate-600">
+                    <span class="text-sm text-slate-400">SCORE</span>
+                    <span id="score-display" class="text-xl font-bold text-emerald-400 ml-2">0</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ターゲット表示 (現在の問題) -->
+        <div class="w-full max-w-md mx-auto mt-2 text-center">
+            <div class="bg-slate-800/90 border-2 border-blue-500 rounded-2xl p-4 neon-border inline-block min-w-[200px]">
+                <p class="text-blue-400 text-xs font-bold tracking-widest mb-1">TARGET MEANING</p>
+                <h1 id="question-display" class="text-3xl font-black text-white neon-text">環境</h1>
+            </div>
+        </div>
+    </div>
+
+    <!-- スタート画面 -->
+    <div id="start-screen" class="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-900/80 backdrop-blur-sm pointer-events-auto transition-opacity duration-300">
+        <div class="text-center">
+            <h1 class="text-5xl font-black mb-2 text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-emerald-400">Word Defender</h1>
+            <p class="text-slate-300 mb-8 font-bold tracking-widest">英単語 防衛シューティング</p>
+            
+            <div class="bg-slate-800 p-6 rounded-xl text-sm text-left mb-8 max-w-xs mx-auto border border-slate-700 shadow-xl">
+                <p class="mb-2 text-blue-300">【ルール】</p>
+                <ul class="list-disc pl-5 space-y-2 text-slate-300">
+                    <li>画面上の<strong class="text-white">「日本語」</strong>に合う<strong class="text-white">「英単語」</strong>を撃ち落とせ！</li>
+                    <li>左右スワイプ（ドラッグ）で移動</li>
+                    <li>ダブルタップ（ダブルクリック）で弾を発射🚀</li>
+                    <li><span class="text-red-400">間違った単語</span>を撃つとダメージ</li>
+                    <li><span class="text-red-400">正解の単語</span>に逃げられてもダメージ</li>
+                </ul>
+            </div>
+
+            <button id="start-btn" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-4 px-12 rounded-full text-xl shadow-[0_0_20px_rgba(37,99,235,0.6)] transition transform active:scale-95">
+                MISSION START
+            </button>
+        </div>
+    </div>
+
+    <!-- ゲームオーバー画面 -->
+    <div id="gameover-screen" class="absolute inset-0 z-20 hidden flex-col items-center justify-center bg-slate-900/90 backdrop-blur-md pointer-events-auto">
+        <div class="text-center">
+            <h2 class="text-4xl font-black text-red-500 mb-2">GAME OVER</h2>
+            <p class="text-slate-300 mb-6">あなたのスコア</p>
+            <div class="text-6xl font-black text-emerald-400 mb-10" id="final-score">0</div>
+            
+            <button id="restart-btn" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-4 px-12 rounded-full text-xl shadow-[0_0_20px_rgba(5,150,105,0.6)] transition transform active:scale-95">
+                RETRY
+            </button>
+        </div>
+    </div>
+
+    <!-- ゲーム描画用 Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        // --- 英単語データ (レベル別: 全100語以上) ---
+        const wordDictionary = [
+            // --- Level 1: 基礎 (Score 0~900) ---
+            { ja: "環境", en: "environment", level: 1 }, { ja: "政府", en: "government", level: 1 },
+            { ja: "経験", en: "experience", level: 1 }, { ja: "教育", en: "education", level: 1 },
+            { ja: "知識", en: "knowledge", level: 1 }, { ja: "機会", en: "opportunity", level: 1 },
+            { ja: "社会", en: "society", level: 1 }, { ja: "言語", en: "language", level: 1 },
+            { ja: "文化", en: "culture", level: 1 }, { ja: "伝統的な", en: "traditional", level: 1 },
+            { ja: "様々な", en: "various", level: 1 }, { ja: "重要な", en: "important", level: 1 },
+            { ja: "必要な", en: "necessary", level: 1 }, { ja: "利用可能な", en: "available", level: 1 },
+            { ja: "人気の", en: "popular", level: 1 }, { ja: "難しい", en: "difficult", level: 1 },
+            { ja: "異なる", en: "different", level: 1 }, { ja: "似ている", en: "similar", level: 1 },
+            { ja: "発展させる", en: "develop", level: 1 }, { ja: "向上させる", en: "improve", level: 1 },
+            { ja: "要求する", en: "require", level: 1 }, { ja: "提供する", en: "provide", level: 1 },
+            { ja: "考慮する", en: "consider", level: 1 }, { ja: "続ける", en: "continue", level: 1 },
+            { ja: "含む", en: "include", level: 1 }, { ja: "認識する", en: "recognize", level: 1 },
+            { ja: "思い出す", en: "remember", level: 1 }, { ja: "理解する", en: "understand", level: 1 },
+            { ja: "信じる", en: "believe", level: 1 }, { ja: "説明する", en: "explain", level: 1 },
+            { ja: "経済", en: "economy", level: 1 }, { ja: "政治", en: "politics", level: 1 },
+            { ja: "科学", en: "science", level: 1 }, { ja: "技術", en: "technology", level: 1 },
+            { ja: "産業", en: "industry", level: 1 }, { ja: "自然", en: "nature", level: 1 },
+            { ja: "理由", en: "reason", level: 1 }, { ja: "結果", en: "result", level: 1 },
+            { ja: "影響", en: "influence", level: 1 }, { ja: "効果", en: "effect", level: 1 },
+            { ja: "責任", en: "responsibility", level: 1 }, { ja: "成功", en: "success", level: 1 },
+
+            // --- Level 2: 標準 (Score 1000~1900) ---
+            { ja: "特有の", en: "specific", level: 2 }, { ja: "個人の", en: "individual", level: 2 },
+            { ja: "現在の", en: "current", level: 2 }, { ja: "潜在的な", en: "potential", level: 2 },
+            { ja: "適切な", en: "appropriate", level: 2 }, { ja: "正確な", en: "accurate", level: 2 },
+            { ja: "本質的な", en: "essential", level: 2 }, { ja: "複雑な", en: "complex", level: 2 },
+            { ja: "決定する", en: "determine", level: 2 }, { ja: "励ます", en: "encourage", level: 2 },
+            { ja: "達成する", en: "achieve", level: 2 }, { ja: "参加する", en: "participate", level: 2 },
+            { ja: "代表する", en: "represent", level: 2 }, { ja: "評価する", en: "evaluate", level: 2 },
+            { ja: "特定する", en: "identify", level: 2 }, { ja: "維持する", en: "maintain", level: 2 },
+            { ja: "言及する", en: "mention", level: 2 }, { ja: "防ぐ", en: "prevent", level: 2 },
+            { ja: "減らす", en: "reduce", level: 2 }, { ja: "取り除く", en: "remove", level: 2 },
+            { ja: "生き残る", en: "survive", level: 2 }, { ja: "特徴", en: "feature", level: 2 },
+            { ja: "解決策", en: "solution", level: 2 }, { ja: "態度", en: "attitude", level: 2 },
+            { ja: "利益", en: "benefit", level: 2 }, { ja: "詳細", en: "detail", level: 2 },
+            { ja: "証拠", en: "evidence", level: 2 }, { ja: "世代", en: "generation", level: 2 },
+            { ja: "資料", en: "material", level: 2 }, { ja: "患者", en: "patient", level: 2 },
+            { ja: "練習", en: "practice", level: 2 }, { ja: "質", en: "quality", level: 2 },
+            { ja: "量", en: "quantity", level: 2 }, { ja: "状況", en: "situation", level: 2 },
+
+            // --- Level 3: 発展 (Score 2000~) ---
+            { ja: "抽象的な", en: "abstract", level: 3 }, { ja: "十分な", en: "adequate", level: 3 },
+            { ja: "同時代の", en: "contemporary", level: 3 }, { ja: "同等の", en: "equivalent", level: 3 },
+            { ja: "根本的な", en: "fundamental", level: 3 }, { ja: "必然の", en: "inevitable", level: 3 },
+            { ja: "客観的な", en: "objective", level: 3 }, { ja: "主観的な", en: "subjective", level: 3 },
+            { ja: "予測する", en: "anticipate", level: 3 }, { ja: "妥協する", en: "compromise", level: 3 },
+            { ja: "貢献する", en: "contribute", level: 3 }, { ja: "誇張する", en: "exaggerate", level: 3 },
+            { ja: "解釈する", en: "interpret", level: 3 }, { ja: "正当化する", en: "justify", level: 3 },
+            { ja: "修正する", en: "modify", level: 3 }, { ja: "見落とす", en: "overlook", level: 3 },
+            { ja: "認識する", en: "perceive", level: 3 }, { ja: "刺激する", en: "stimulate", level: 3 },
+            { ja: "耐える", en: "tolerate", level: 3 }, { ja: "分析", en: "analysis", level: 3 },
+            { ja: "権威", en: "authority", level: 3 }, { ja: "結果", en: "consequence", level: 3 },
+            { ja: "仮説", en: "hypothesis", level: 3 }, { ja: "現象", en: "phenomenon", level: 3 },
+            { ja: "特権", en: "privilege", level: 3 }, { ja: "割合", en: "proportion", level: 3 },
+            { ja: "症状", en: "symptom", level: 3 }, { ja: "傾向", en: "tendency", level: 3 },
+            { ja: "論争", en: "controversy", level: 3 }, { ja: "多様性", en: "diversity", level: 3 }
+        ];
+
+        // --- Canvasセットアップ ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let cw, ch;
+
+        function resizeCanvas() {
+            cw = window.innerWidth;
+            ch = window.innerHeight;
+            canvas.width = cw;
+            canvas.height = ch;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- ゲーム状態変数 ---
+        let gameState = 'title'; // 'title', 'playing', 'gameover'
+        let score = 0;
+        let life = 3;
+        let currentLevel = 1;
+        let currentQuestion = null;
+        let frameCount = 0;
+        let shakeAmount = 0;
+        let baseSpeed = 1.0;
+
+        // ゲーム内オブジェクト配列
+        let stars = [];
+        let enemies = [];
+        let bullets = [];
+        let particles = [];
+
+        // UI要素
+        const uiLayer = document.getElementById('ui-layer');
+        const startScreen = document.getElementById('start-screen');
+        const gameoverScreen = document.getElementById('gameover-screen');
+        const scoreDisplay = document.getElementById('score-display');
+        const levelDisplay = document.getElementById('level-display');
+        const lifeDisplay = document.getElementById('life-display');
+        const questionDisplay = document.getElementById('question-display');
+        const finalScore = document.getElementById('final-score');
+
+        // --- クラス定義 ---
+
+        // 背景の星
+        class Star {
+            constructor() {
+                this.x = Math.random() * cw;
+                this.y = Math.random() * ch;
+                this.speed = Math.random() * 2 + 0.2;
+                this.radius = Math.random() * 1.5;
+                this.alpha = Math.random() * 0.5 + 0.3;
+            }
+            update() {
+                this.y += this.speed * (gameState === 'playing' ? 2 : 1); // プレイ中は少し速く
+                if (this.y > ch) {
+                    this.y = 0;
+                    this.x = Math.random() * cw;
+                }
+            }
+            draw() {
+                ctx.fillStyle = `rgba(255, 255, 255, ${this.alpha})`;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // プレイヤー (自機)
+        class Player {
+            constructor() {
+                this.x = cw / 2;
+                this.y = ch - 100;
+                this.targetX = cw / 2;
+                this.width = 40;
+                this.height = 40;
+            }
+            update() {
+                // スワイプ位置に滑らかに追従
+                this.x += (this.targetX - this.x) * 0.2;
+                // 画面外に出ないよう制限
+                this.x = Math.max(this.width/2, Math.min(cw - this.width/2, this.x));
+            }
+            draw() {
+                ctx.font = '40px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🚀', this.x, this.y);
+            }
+        }
+
+        // 弾
+        class Bullet {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.speed = 12;
+                this.radius = 4;
+            }
+            update() {
+                this.y -= this.speed;
+            }
+            draw() {
+                ctx.fillStyle = '#60a5fa'; // blue-400
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = '#60a5fa';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        // 敵 (英単語ブロック)
+        class Enemy {
+            constructor(x, y, wordObj, isCorrect) {
+                this.x = x;
+                this.y = y;
+                this.word = wordObj.en;
+                this.isCorrect = isCorrect;
+                // スコアとレベルに応じて落下速度アップ
+                this.speed = baseSpeed + (Math.random() * 0.5); 
+                
+                // テキストの幅を測定して当たり判定の幅を決定
+                ctx.font = 'bold 16px sans-serif';
+                this.width = ctx.measureText(this.word).width + 30;
+                this.height = 36;
+            }
+            update() {
+                this.y += this.speed;
+            }
+            draw() {
+                // 枠の描画
+                ctx.fillStyle = '#1e293b'; // slate-800
+                ctx.strokeStyle = '#475569'; // すべて同じ枠色にして読ませる
+                ctx.lineWidth = 2;
+                
+                ctx.beginPath();
+                ctx.roundRect(this.x - this.width/2, this.y - this.height/2, this.width, this.height, 8);
+                ctx.fill();
+                ctx.stroke();
+
+                // テキスト描画
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = 'bold 16px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.word, this.x, this.y);
+            }
+        }
+
+        // 爆発パーティクル
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                let angle = Math.random() * Math.PI * 2;
+                let speed = Math.random() * 5 + 2;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.04 + 0.02;
+                this.color = color;
+                this.size = Math.random() * 4 + 2;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= this.decay;
+            }
+            draw() {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        // --- ゲームロジック ---
+        let player = new Player();
+
+        // 星を初期化
+        for (let i = 0; i < 100; i++) {
+            stars.push(new Star());
+        }
+
+        function spawnParticles(x, y, color, count = 20) {
+            for (let i = 0; i < count; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function shakeScreen() {
+            shakeAmount = 15;
+        }
+
+        function updateUI() {
+            scoreDisplay.innerText = score;
+            lifeDisplay.innerText = life;
+            levelDisplay.innerText = currentLevel;
+        }
+
+        // 次の問題をセットし、敵を生成
+        function setNextQuestion() {
+            // スコアに応じてレベルを計算 (1000点でLv2, 2000点でLv3)
+            currentLevel = Math.min(3, Math.floor(score / 1000) + 1);
+
+            // 現在のレベルの単語リストを抽出
+            let availableWords = wordDictionary.filter(w => w.level === currentLevel);
+            if (availableWords.length === 0) availableWords = wordDictionary; // 安全策
+
+            // 正解を選ぶ
+            let qIndex = Math.floor(Math.random() * availableWords.length);
+            currentQuestion = availableWords[qIndex];
+            questionDisplay.innerText = currentQuestion.ja;
+
+            // 速度のベースを更新 (スコアとレベルに応じてアップ)
+            baseSpeed = 1.5 + (score / 1000) + (currentLevel * 0.2);
+
+            enemies = [];
+            
+            // 4択を作成
+            let choices = [currentQuestion];
+            while (choices.length < 4) {
+                let r = Math.floor(Math.random() * availableWords.length);
+                let w = availableWords[r];
+                // 重複チェック
+                if (!choices.some(c => c.en === w.en)) {
+                    choices.push(w);
+                }
+            }
+            // シャッフル
+            choices.sort(() => Math.random() - 0.5);
+
+            // 敵をレーンに分けて配置
+            const laneCount = choices.length;
+            const laneWidth = cw / laneCount;
+            
+            choices.forEach((choice, index) => {
+                let isCorrect = (choice.en === currentQuestion.en);
+                // レーンの中央付近
+                let x = index * laneWidth + (laneWidth / 2);
+                // 少しランダムにずらす
+                x += (Math.random() - 0.5) * (laneWidth * 0.4);
+                // 画面外にはみ出ないようガード
+                x = Math.max(40, Math.min(cw - 40, x));
+                
+                // Y座標（出現位置）をばらけさせて同時に落ちてこないようにする
+                let y = -50 - Math.random() * 200;
+                
+                enemies.push(new Enemy(x, y, choice, isCorrect));
+            });
+        }
+
+        // ダメージ処理
+        function takeDamage() {
+            life--;
+            shakeScreen();
+            updateUI();
+            
+            // 画面が一瞬赤くなる演出
+            uiLayer.classList.add('bg-red-500/30');
+            setTimeout(() => uiLayer.classList.remove('bg-red-500/30'), 100);
+
+            if (life <= 0) {
+                gameOver();
+            }
+        }
+
+        function startGame() {
+            score = 0;
+            life = 3;
+            currentLevel = 1;
+            baseSpeed = 1.5;
+            enemies = [];
+            bullets = [];
+            particles = [];
+            player = new Player();
+            
+            updateUI();
+            setNextQuestion();
+            
+            gameState = 'playing';
+            
+            // UIの切り替え
+            startScreen.classList.add('opacity-0', 'pointer-events-none');
+            setTimeout(() => startScreen.classList.add('hidden'), 300);
+            
+            gameoverScreen.classList.add('hidden');
+            
+            uiLayer.classList.remove('opacity-0');
+        }
+
+        function gameOver() {
+            gameState = 'gameover';
+            finalScore.innerText = score;
+            
+            uiLayer.classList.add('opacity-0');
+            gameoverScreen.classList.remove('hidden');
+        }
+
+        // --- 描画・更新ループ ---
+        function gameLoop() {
+            // 画面クリア
+            ctx.setTransform(1, 0, 0, 1, 0, 0); // Transformリセット
+            ctx.fillStyle = '#0f172a'; // slate-900
+            ctx.fillRect(0, 0, cw, ch);
+
+            // 画面揺らしエフェクト
+            if (shakeAmount > 0) {
+                let dx = (Math.random() - 0.5) * shakeAmount;
+                let dy = (Math.random() - 0.5) * shakeAmount;
+                ctx.translate(dx, dy);
+                shakeAmount -= 0.5;
+            }
+
+            // 星の描画 (常に動く)
+            stars.forEach(star => {
+                star.update();
+                star.draw();
+            });
+
+            if (gameState === 'playing') {
+                frameCount++;
+
+                // プレイヤーの更新と描画
+                player.update();
+                player.draw();
+
+                // 弾の更新と描画
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    let b = bullets[i];
+                    b.update();
+                    b.draw();
+                    // 画面外に出た弾を削除
+                    if (b.y < -10) {
+                        bullets.splice(i, 1);
+                    }
+                }
+
+                // 敵の更新、描画、当たり判定
+                let nextQuestionFlag = false;
+
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    let e = enemies[i];
+                    e.update();
+                    e.draw();
+
+                    // 画面下端を越えたかチェック
+                    if (e.y > ch + e.height) {
+                        if (e.isCorrect) {
+                            // 正解の単語を逃した！
+                            takeDamage();
+                            nextQuestionFlag = true; // 問題を仕切り直す
+                        }
+                        enemies.splice(i, 1);
+                        continue;
+                    }
+
+                    // 弾との当たり判定 (矩形と円の簡易判定)
+                    for (let j = bullets.length - 1; j >= 0; j--) {
+                        let b = bullets[j];
+                        if (b.x > e.x - e.width/2 && b.x < e.x + e.width/2 &&
+                            b.y > e.y - e.height/2 && b.y < e.y + e.height/2) {
+                            
+                            // 弾を消す
+                            bullets.splice(j, 1);
+
+                            if (e.isCorrect) {
+                                // 正解！
+                                score += 100;
+                                spawnParticles(e.x, e.y, '#34d399'); // emerald-400
+                                updateUI();
+                                nextQuestionFlag = true; // 他の敵も消して次の問題へ
+                            } else {
+                                // 不正解 (間違った単語を撃った)
+                                takeDamage();
+                                spawnParticles(e.x, e.y, '#ef4444'); // red-500
+                                enemies.splice(i, 1); // 撃った敵は消える
+                            }
+                            break; // この敵への当たり判定は終了
+                        }
+                    }
+                }
+
+                if (nextQuestionFlag && gameState === 'playing') {
+                    // 正解を撃ち落とした、または正解を逃した場合は盤面リセットして次へ
+                    // 残っている敵をパーティクルにして消す演出
+                    enemies.forEach(e => spawnParticles(e.x, e.y, '#64748b', 5));
+                    setNextQuestion();
+                }
+
+                // パーティクルの更新と描画
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    let p = particles[i];
+                    p.update();
+                    p.draw();
+                    if (p.life <= 0) {
+                        particles.splice(i, 1);
+                    }
+                }
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- 入力イベント (スマホ対応) ---
+
+        let lastTapTime = 0;
+
+        function handleTapForShoot() {
+            if (gameState !== 'playing') return;
+            const currentTime = new Date().getTime();
+            const tapLength = currentTime - lastTapTime;
+            
+            // 300ミリ秒以内にもう一度タップ（クリック）されたら発射
+            if (tapLength < 300 && tapLength > 0) {
+                shoot();
+                lastTapTime = 0; // 連射しやすくするためにリセット
+            } else {
+                lastTapTime = currentTime;
+            }
+        }
+
+        function shoot() {
+            if (gameState === 'playing') {
+                bullets.push(new Bullet(player.x, player.y - 20));
+            }
+        }
+
+        // タッチ操作 (スワイプで自機移動 + ダブルタップで発射)
+        canvas.addEventListener('touchstart', (e) => {
+            if (gameState !== 'playing') return;
+            e.preventDefault(); // デフォルトの動作（ダブルタップでの拡大など）を防ぐ
+            player.targetX = e.touches[0].clientX;
+            handleTapForShoot();
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (gameState !== 'playing') return;
+            e.preventDefault();
+            player.targetX = e.touches[0].clientX;
+        }, { passive: false });
+
+        // マウス操作 (PCテスト用)
+        canvas.addEventListener('mousedown', (e) => {
+            if (gameState !== 'playing') return;
+            player.targetX = e.clientX;
+            handleTapForShoot();
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (gameState !== 'playing') return;
+            player.targetX = e.clientX;
+        });
+
+        // ボタンイベント
+        document.getElementById('start-btn').addEventListener('click', startGame);
+        document.getElementById('restart-btn').addEventListener('click', startGame);
+
+        // ゲームループ起動
+        requestAnimationFrame(gameLoop);
+
+    </script>
+</body>
+</html>
